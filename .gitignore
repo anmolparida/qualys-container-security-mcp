@@ -17,3 +17,10 @@ deploy/aws/.last-image-tag
 
 # EC2: generated Caddy snippets (team password hash, MCP route)
 deploy/ec2/site.d/
+
+# Local screenshots / drafts
+Claude outputs/
+*.tgz
+
+# Internal material kept locally, never pushed
+private/
