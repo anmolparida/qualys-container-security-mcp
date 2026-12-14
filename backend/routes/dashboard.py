@@ -402,13 +402,35 @@ async def threat_intel_detail(key: str, severity_min: int = 0, page_size: int = 
     if cached is not None:
         return cached
 
-    flt = f"threatIntel.{key}:true"
+    base = f"threatIntel.{key}:true"
+    rows: list = []
     if 1 <= severity_min <= 5:
-        sevs = " or ".join(f"severity:{n}" for n in range(int(severity_min), 6))
-        flt += f" and ({sevs})"
-    data = await _get_with_retry("/vulnerability", {"filter": flt, "pageSize": page_size})
-    rows = data.get("data", data.get("list", [])) if isinstance(data, dict) else (data or [])
-    count, capped = _total(data, page_size)
-    items = sorted((_vuln_row(v) for v in rows if isinstance(v, dict)), key=lambda r: -r["severity"])
+        # Qualys rejects grouped OR filters like "a and (severity:4 or severity:5)" with HTTP 400,
+        # so ask once per severity level (plain "a and b") and merge, most severe first.
+        flt = f"{base} and severity>={int(severity_min)}"
+        count, capped = 0, False
+        try:
+            for n in range(5, int(severity_min) - 1, -1):
+                d = await _get_with_retry("/vulnerability", {"filter": f"{base} and severity:{n}", "pageSize": page_size})
+                part = d.get("data", d.get("list", [])) if isinstance(d, dict) else (d or [])
+                c, cap = _total(d, page_size)
+                count += c
+                capped = capped or cap
+                rows.extend(part)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code != 400:
+                raise
+            # Fallback: this account's API won't combine filters; filter the category list here.
+            logger.info(f"threat-intel {key}: combined filter rejected, filtering locally")
+            d = await _get_with_retry("/vulnerability", {"filter": base, "pageSize": 100})
+            part = d.get("data", d.get("list", [])) if isinstance(d, dict) else (d or [])
+            rows = [v for v in part if isinstance(v, dict) and _sev(v.get("severity")) >= severity_min]
+            count, capped = len(rows), _total(d, 100)[1]
+    else:
+        flt = base
+        data = await _get_with_retry("/vulnerability", {"filter": flt, "pageSize": page_size})
+        rows = data.get("data", data.get("list", [])) if isinstance(data, dict) else (data or [])
+        count, capped = _total(data, page_size)
+    items = sorted((_vuln_row(v) for v in rows if isinstance(v, dict)), key=lambda r: -r["severity"])[:page_size]
     label = next(l for k, l, *_ in THREAT_INTEL if k == key)
     return _store(ck, {"key": key, "label": label, "filter": flt, "total": count, "capped": capped, "items": items})
