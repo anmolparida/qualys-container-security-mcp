@@ -144,7 +144,7 @@ export default function App() {
           <p className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-widest" style={{ color: 'var(--sidebar-muted)' }}>Resources</p>
           {[
             { label: 'Sensor Helm Chart', href: 'https://artifacthub.io/packages/helm/qualys-helm-chart/qualys-tc' },
-            { label: 'CS API Docs', href: 'https://docs.qualys.com/en/cs/api/' },
+            { label: 'CS API Docs', href: 'https://developers.qualys.com/container-security/All' },
             { label: 'CS User Guide', href: 'https://docs.qualys.com/en/cs/' },
             { label: 'QScanner Commands', href: 'https://docs.qualys.com/en/qscanner/latest/qscanner_usage/qscanner_commands.htm' },
             { label: 'Release Notes', href: 'https://www.qualys.com/documentation/release-notes' },
