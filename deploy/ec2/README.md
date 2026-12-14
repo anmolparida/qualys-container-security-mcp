@@ -56,7 +56,7 @@ Bedrock console first.
 
 | Setting | Value |
 |---|---|
-| AMI | Amazon Linux 2023 |
+| AMI | Ubuntu 24.04 / 22.04 or Amazon Linux 2023 |
 | Type | `t3.medium` (the image build needs 4 GB RAM) |
 | Storage | 20 GB gp3 |
 | IAM instance profile | `anparida-kcs-mcp` |

@@ -19,6 +19,18 @@ COMPOSE=(docker compose -f docker-compose.yml -f deploy/ec2/docker-compose.ec2.y
 need_root() { [[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }; }
 
 # --- .env helpers (KEY=VALUE lines; file is root-only because it holds secrets) ---
+# Install OS packages on Ubuntu/Debian (apt) or Amazon Linux/RHEL (dnf/yum).
+# Usage: pkg_install <apt names> -- <dnf names>
+pkg_install() {
+  local apt_pkgs=() rpm_pkgs=() side=apt
+  for a in "$@"; do [[ "$a" == "--" ]] && { side=rpm; continue; }; [[ $side == apt ]] && apt_pkgs+=("$a") || rpm_pkgs+=("$a"); done
+  if command -v apt-get >/dev/null; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${apt_pkgs[@]}"
+  elif command -v dnf >/dev/null; then dnf install -y -q "${rpm_pkgs[@]}"
+  elif command -v yum >/dev/null; then yum install -y -q "${rpm_pkgs[@]}"
+  else echo "No apt/dnf/yum found - install ${apt_pkgs[*]} manually."; exit 1; fi
+}
+
 env_get() {
   [[ -f .env ]] || return 0
   local v; v="$(grep -E "^$1=" .env | tail -1 | cut -d= -f2- || true)"
@@ -56,7 +68,7 @@ cmd_password() {
     echo "# no team password set" > "$SITE_D/auth.caddy"
     echo "Team password removed. Anyone who can reach the URL can use the app."
   else
-    command -v htpasswd >/dev/null || dnf install -y -q httpd-tools
+    command -v htpasswd >/dev/null || pkg_install apache2-utils -- httpd-tools
     local user pw pw2
     read -rp "Team username [team]: " user; user="${user:-team}"
     read -rsp "Team password (min 12 chars): " pw; echo

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup of Sheldon on an Amazon Linux 2023 EC2 instance.
+# One-time setup of Sheldon on an EC2 instance (Ubuntu 22.04/24.04 or Amazon Linux 2023).
 # Run on the instance (Session Manager or SSH), from the repo root:
 #
 #   sudo bash deploy/ec2/setup.sh
@@ -28,28 +28,44 @@ cd "$ROOT"
 HERE="deploy/ec2"
 chmod +x "$HERE/sheldon.sh"
 
-echo "==> Installing Docker"
+# Shared helpers from sheldon.sh (pkg_install, env_get/env_set/env_del)
+# shellcheck source=/dev/null
+source <(sed -n '/^# --- .env helpers/,/^ensure_site_d()/p' "$HERE/sheldon.sh" | sed '$d')
+
+echo "==> Installing Docker (works on Ubuntu and Amazon Linux)"
+command -v git >/dev/null || pkg_install git -- git
+command -v curl >/dev/null || pkg_install curl -- curl
 if ! command -v docker >/dev/null; then
-  dnf install -y -q docker git httpd-tools
+  if command -v apt-get >/dev/null; then
+    # Docker's official installer: docker-ce + compose plugin, current versions
+    curl -fsSL https://get.docker.com | sh
+  else
+    pkg_install docker.io -- docker
+  fi
   systemctl enable --now docker
 fi
-command -v htpasswd >/dev/null || dnf install -y -q httpd-tools
-if ! docker compose version >/dev/null 2>&1; then
+command -v htpasswd >/dev/null || pkg_install apache2-utils -- httpd-tools
+# The EC2 compose file needs Docker Compose 2.24+ (uses "!reset")
+compose_ok() {
+  local v; v="$(docker compose version --short 2>/dev/null | sed 's/^v//')" || return 1
+  [[ -n "$v" ]] && printf '2.24.0\n%s\n' "$v" | sort -V -C
+}
+if ! compose_ok; then
+  echo "==> Installing Docker Compose plugin"
   mkdir -p /usr/local/lib/docker/cli-plugins
   curl -fsSL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$(uname -m)" \
     -o /usr/local/lib/docker/cli-plugins/docker-compose
   chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 fi
+docker compose version
 
 # Instance metadata (IMDSv2) for region / IPs
 TOKEN=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300" || true)
 md() { curl -fsS -H "X-aws-ec2-metadata-token: $TOKEN" "http://169.254.169.254/latest/meta-data/$1" 2>/dev/null || true; }
 REGION="${AWS_REGION:-$(md placement/region)}"
 PUBLIC_IP="$(md public-ipv4)"; PRIVATE_IP="$(md local-ipv4)"
+[[ -n "$PUBLIC_IP$PRIVATE_IP" ]] || PRIVATE_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 
-# Reuse helpers (env_set / env_get) from sheldon.sh
-# shellcheck source=/dev/null
-source <(sed -n '/^# --- .env helpers/,/^ensure_site_d()/p' "$HERE/sheldon.sh" | sed '$d')
 
 echo "==> Writing settings to .env (root-only)"
 touch .env; chmod 600 .env
