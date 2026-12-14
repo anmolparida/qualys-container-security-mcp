@@ -24,3 +24,4 @@ Claude outputs/
 
 # Internal material kept locally, never pushed
 private/
+deploy/ec2/certs/

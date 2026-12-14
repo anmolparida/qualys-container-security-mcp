@@ -75,9 +75,10 @@ env_set AWS_REGION "${REGION:-us-east-1}"
 env_set BEDROCK_MODEL_ID "${BEDROCK_MODEL_ID:-global.anthropic.claude-haiku-5-5}"
 env_set CORS_ORIGINS ""
 if [[ -n "${DOMAIN:-}" ]]; then
-  env_set SITE_ADDRESS "$DOMAIN"; env_set TLS_DIRECTIVE ""
+  env_set SITE_ADDRESS "$DOMAIN"; env_set TLS_DIRECTIVE ""; env_set PUBLIC_URL "https://$DOMAIN"
 else
-  env_set SITE_ADDRESS "https://${PUBLIC_IP:-$PRIVATE_IP}"; env_set TLS_DIRECTIVE "tls internal"
+  command -v openssl >/dev/null || pkg_install openssl -- openssl
+  NO_RESTART=1 "$HERE/sheldon.sh" cert
 fi
 
 mkdir -p "$HERE/site.d"

@@ -19,10 +19,11 @@ services:
       - "443:443"
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:443}
-      TLS_DIRECTIVE: ${TLS_DIRECTIVE:-tls internal}
+      TLS_DIRECTIVE: ${TLS_DIRECTIVE:-}
     volumes:
       - ./deploy/ec2/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./deploy/ec2/site.d:/etc/caddy/site.d:ro
+      - ./deploy/ec2/certs:/etc/caddy/certs:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on: [web]

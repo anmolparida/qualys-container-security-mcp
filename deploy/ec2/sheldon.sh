@@ -9,6 +9,7 @@
 #   sudo deploy/ec2/sheldon.sh password off      # remove the team password (not recommended)
 #   sudo deploy/ec2/sheldon.sh qualys            # change the Qualys account the app uses
 #   sudo deploy/ec2/sheldon.sh mcp on|off        # expose / hide the MCP server at /mcp
+#   sudo deploy/ec2/sheldon.sh cert              # new self-signed cert (e.g. after the IP changed)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -58,6 +59,7 @@ ensure_site_d() {
 }
 
 url() {
+  local u; u="$(env_get PUBLIC_URL)"; [[ -n "$u" ]] && { echo "$u"; return; }
   local site; site="$(env_get SITE_ADDRESS)"
   [[ "$site" == https://* ]] && echo "$site" || echo "https://$site"
 }
@@ -82,6 +84,30 @@ cmd_password() {
   fi
   chmod 644 "$SITE_D/auth.caddy"
   [[ -n "${NO_RESTART:-}" ]] || "${COMPOSE[@]}" restart caddy >/dev/null 2>&1 || true
+}
+
+# Self-signed certificate for IP access (no DOMAIN). Browsers send no hostname (SNI)
+# when you open https://<ip>, so Caddy serves this one certificate for every
+# connection. It covers the public and private IPs of the instance.
+cmd_cert() {
+  need_root
+  local tok pub priv san
+  tok=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null || true)
+  pub=$(curl -fsS -H "X-aws-ec2-metadata-token: $tok" http://169.254.169.254/latest/meta-data/public-ipv4 2>/dev/null || true)
+  priv=$(curl -fsS -H "X-aws-ec2-metadata-token: $tok" http://169.254.169.254/latest/meta-data/local-ipv4 2>/dev/null || true)
+  [[ -n "$priv" ]] || priv="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  san="IP:127.0.0.1"; [[ -n "$pub" ]] && san="$san,IP:$pub"; [[ -n "$priv" ]] && san="$san,IP:$priv"
+  [[ -n "${EXTRA_SAN:-}" ]] && san="$san,$EXTRA_SAN"
+  mkdir -p deploy/ec2/certs
+  openssl req -x509 -newkey rsa:2048 -nodes -days 825 -sha256 \
+    -keyout deploy/ec2/certs/key.pem -out deploy/ec2/certs/cert.pem \
+    -subj "/CN=${pub:-${priv:-sheldon}}" -addext "subjectAltName=$san" >/dev/null 2>&1
+  chmod 644 deploy/ec2/certs/cert.pem; chmod 640 deploy/ec2/certs/key.pem
+  env_set SITE_ADDRESS ":443"
+  env_set PUBLIC_URL "https://${pub:-$priv}"
+  env_set TLS_DIRECTIVE "tls /etc/caddy/certs/cert.pem /etc/caddy/certs/key.pem"
+  echo "Self-signed certificate for: $san"
+  [[ -n "${NO_RESTART:-}" ]] || "${COMPOSE[@]}" up -d --force-recreate caddy >/dev/null
 }
 
 cmd_qualys() {
@@ -155,5 +181,6 @@ case "${1:-status}" in
   password) cmd_password "${2:-}" ;;
   qualys)   cmd_qualys ;;
   mcp)      cmd_mcp "${2:-}" ;;
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+  cert)     cmd_cert ;;
+  *) sed -n '2,14p' "$0"; exit 1 ;;
 esac

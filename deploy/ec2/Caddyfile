@@ -1,7 +1,7 @@
 # HTTPS in front of the app on a single EC2 instance.
-#   SITE_ADDRESS  your DNS name (real certificate from Let's Encrypt)
-#                 or https://<instance IP> (self-signed certificate, browser warning)
-#   TLS_DIRECTIVE "tls internal" for self-signed, empty for Let's Encrypt
+#   SITE_ADDRESS  your DNS name (real certificate from Let's Encrypt), or ":443" for IP access
+#   TLS_DIRECTIVE empty for Let's Encrypt, or "tls <cert> <key>" with the self-signed
+#                 certificate from `sheldon.sh cert` (covers the instance's public + private IP)
 #
 # Optional pieces live in /etc/caddy/site.d/ and are written by setup.sh / sheldon.sh:
 #   auth.caddy  shared team username + password for the web app (basic auth)
