@@ -859,15 +859,32 @@ def _apply_persona_filter(text: str) -> str:
     return text
 
 
-async def run_agent(user_message: str, history: list) -> AsyncGenerator[str, None]:
+# Safety limits so one question can't run (and bill) forever.
+AGENT_MAX_TURNS = int(os.environ.get("AGENT_MAX_TURNS", "10"))
+AGENT_TIMEOUT_SECONDS = int(os.environ.get("AGENT_TIMEOUT_SECONDS", "180"))
+
+
+async def run_agent(user_message: str, history: list, is_cancelled=None) -> AsyncGenerator[str, None]:
+    """Answer one question. ``is_cancelled`` is an async callable; when it returns True
+    (the user pressed Stop / closed the tab) the agent stops before the next model call."""
     client, model = client_and_model()
     messages = _truncate_messages(history + [{"role": "user", "content": user_message}])
     turn = 0
+    started = time.monotonic()
 
     logger.info(f"AGENT  user: {user_message[:120]}")
 
     while True:
         turn += 1
+        if is_cancelled is not None and await is_cancelled():
+            logger.info("AGENT  stopped by user")
+            return
+        if turn > AGENT_MAX_TURNS or time.monotonic() - started > AGENT_TIMEOUT_SECONDS:
+            logger.warning(f"AGENT  limit reached (turn {turn}, {int(time.monotonic() - started)}s)")
+            yield ("\n\n_I stopped here because this question was taking too long "
+                   f"(over {AGENT_TIMEOUT_SECONDS}s or {AGENT_MAX_TURNS} steps). "
+                   "Try narrowing it, e.g. a specific image, namespace or severity._")
+            return
         messages = _truncate_messages(messages)
         logger.info(f"AGENT  turn {turn}  → calling model ({model})  messages={len(messages)}")
         try:

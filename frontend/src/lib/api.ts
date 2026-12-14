@@ -50,19 +50,27 @@ export async function checkLlm(headers: Record<string, string>): Promise<void> {
 export async function fetchDashboard<T = any>(path: DashboardEndpoint): Promise<T> {
   const res = await fetch(`${BASE}/dashboard/${path}`, { headers: authHeaders() })
   if (res.status === 401) return authFailure(res)
-  if (!res.ok) throw new Error(`API error ${res.status}`)
+  if (!res.ok) {
+    let message = `API error ${res.status}`
+    try {
+      const body = await res.json()
+      message = body?.message ?? body?.detail ?? message
+    } catch { /* not JSON */ }
+    throw new Error(message)
+  }
   return res.json()
 }
 
 const MAX_HISTORY = 10
 
-export async function* streamChat(message: string, history: ChatMessage[]) {
+export async function* streamChat(message: string, history: ChatMessage[], signal?: AbortSignal) {
   const trimmed = history.slice(-MAX_HISTORY)
   const body: ChatRequest = { message, history: trimmed }
   const res = await fetch(`${BASE}/chat/`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(), ...llmHeaders() },
     body: JSON.stringify(body),
+    signal,
   })
   if (res.status === 401) return authFailure(res)
   if (!res.ok) throw new Error(`Chat error ${res.status}`)

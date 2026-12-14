@@ -121,6 +121,26 @@ class QualysAuthMiddleware:
 app.add_middleware(QualysAuthMiddleware)
 
 
+import httpx  # noqa: E402
+
+
+@app.exception_handler(httpx.HTTPStatusError)
+async def _qualys_http_error(_: Request, exc: httpx.HTTPStatusError):
+    code = exc.response.status_code
+    body = (exc.response.text or "")[:300]
+    logging.getLogger("qualys").warning(f"Qualys HTTP {code} for {exc.request.url.path}: {body}")
+    return JSONResponse(status_code=502, content={
+        "error": "qualys_error",
+        "message": f"Qualys returned HTTP {code}" + (f": {body}" if body else ""),
+    })
+
+
+@app.exception_handler(httpx.TimeoutException)
+async def _qualys_timeout(_: Request, exc: httpx.TimeoutException):
+    return JSONResponse(status_code=504, content={
+        "error": "qualys_timeout", "message": "Qualys took too long to respond. Try again or narrow the filter."})
+
+
 @app.exception_handler(QualysAuthError)
 async def _qualys_auth_error(_: Request, exc: QualysAuthError):
     return JSONResponse(status_code=401, content={"error": "qualys_auth_required", "message": str(exc)})

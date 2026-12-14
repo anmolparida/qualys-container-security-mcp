@@ -238,6 +238,28 @@ _TI_CONCURRENCY = 2    # parallel Qualys calls per page load (stay gentle on rat
 _TI_RETRIES = 3        # retries on 429 / 5xx / timeouts, with backoff
 
 
+async def _get_with_retry(path: str, params: dict, retries: int = 3):
+    """GET from Qualys, retrying rate limits (429), server errors and timeouts with backoff."""
+    delay = 1.0
+    for attempt in range(retries + 1):
+        try:
+            return await get_async(path, params)
+        except httpx.HTTPStatusError as e:
+            code = e.response.status_code
+            if code in (429, 500, 502, 503, 504) and attempt < retries:
+                ra = e.response.headers.get("Retry-After", "")
+                await asyncio.sleep(min(float(ra) if ra.replace(".", "", 1).isdigit() else delay, 10))
+                delay *= 2
+                continue
+            raise
+        except (httpx.TimeoutException, httpx.TransportError):
+            if attempt < retries:
+                await asyncio.sleep(delay)
+                delay *= 2
+                continue
+            raise
+
+
 def _cached(key: tuple):
     hit = _TI_CACHE.get(key)
     if hit and time.time() - hit[0] < _TI_TTL:
@@ -283,6 +305,10 @@ def _vuln_row(v: dict) -> dict:
     cves = _first(v, "cveids", "cveIds", "cves") or []
     if isinstance(cves, str):
         cves = [c.strip() for c in cves.split(",") if c.strip()]
+    elif isinstance(cves, list):
+        cves = [c if isinstance(c, str) else str((c or {}).get("id") or (c or {}).get("cveId") or c) for c in cves]
+    else:
+        cves = []
     nested = v.get("vulnerabilities") if isinstance(v.get("vulnerabilities"), dict) else {}
     return {
         "qid": v.get("qid"),
@@ -380,7 +406,7 @@ async def threat_intel_detail(key: str, severity_min: int = 0, page_size: int = 
     if 1 <= severity_min <= 5:
         sevs = " or ".join(f"severity:{n}" for n in range(int(severity_min), 6))
         flt += f" and ({sevs})"
-    data = await get_async("/vulnerability", {"filter": flt, "pageSize": page_size})
+    data = await _get_with_retry("/vulnerability", {"filter": flt, "pageSize": page_size})
     rows = data.get("data", data.get("list", [])) if isinstance(data, dict) else (data or [])
     count, capped = _total(data, page_size)
     items = sorted((_vuln_row(v) for v in rows if isinstance(v, dict)), key=lambda r: -r["severity"])

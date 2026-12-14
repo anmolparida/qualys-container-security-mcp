@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { streamChat } from '../lib/api'
 import { useChatStore, type Message } from '../store/chatStore'
-import { Send, User, AlertTriangle, Zap } from 'lucide-react'
+import { Send, User, AlertTriangle, Zap, Square } from 'lucide-react'
 import ChartRenderer from '../components/ChartRenderer'
 
 // Error boundary that falls back to plain text if react-markdown crashes.
@@ -185,8 +185,19 @@ export default function Chat() {
     return QUALYS_FACTS[idx]
   }
 
+  // Lets the user cancel an answer that's taking too long.
+  const abortRef = useRef<AbortController | null>(null)
+  const stop = () => abortRef.current?.abort()
+  const hasAnswerText = () => {
+    const all = useChatStore.getState().messages
+    const last = all[all.length - 1]
+    return !!last && last.role === 'assistant' && !!last.content.trim()
+  }
+
   const send = async (text: string) => {
     if (!text.trim() || streaming) return
+    const controller = new AbortController()
+    abortRef.current = controller
     const fact = pickFact()
     addMessage({ role: 'user', content: text, fact })
     setInput('')
@@ -197,7 +208,7 @@ export default function Chat() {
       const history = messages.filter(m => m.content.trim()).map(m => ({ role: m.role, content: m.content }))
       // Batch chunks to avoid re-rendering markdown on every token
       flushTimer.current = setInterval(flushStreamBuffer, 80)
-      for await (const chunk of streamChat(text, history)) {
+      for await (const chunk of streamChat(text, history, controller.signal)) {
         streamBuffer.current += chunk
       }
       // Check if the buffered content contains an error sentinel from the backend
@@ -207,8 +218,14 @@ export default function Chat() {
         setLastMessageError(errText)
       }
     } catch (e: any) {
-      setLastMessageError(e.message)
+      if (e?.name === 'AbortError') {
+        // Keep whatever arrived, then mark it as stopped.
+        streamBuffer.current += (streamBuffer.current || hasAnswerText() ? '\n\n' : '') + '_Stopped._'
+      } else {
+        setLastMessageError(e.message)
+      }
     } finally {
+      abortRef.current = null
       if (flushTimer.current) {
         clearInterval(flushTimer.current)
         flushTimer.current = null
@@ -353,14 +370,26 @@ export default function Chat() {
             className="flex-1 rounded-lg px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand)] disabled:opacity-50 transition-colors border"
             style={{ background: 'var(--bg-base)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
           />
-          <button
-            onClick={() => send(input)}
-            disabled={streaming || !input.trim()}
-            className="bg-[var(--brand)] hover:bg-[var(--brand-hover)] disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg px-4 py-2 transition-colors flex items-center gap-2"
-          >
-            <Send size={18} />
-            <span className="hidden sm:inline text-sm font-medium">Send</span>
-          </button>
+          {streaming ? (
+            <button
+              onClick={stop}
+              title="Stop this answer"
+              className="rounded-lg px-4 py-2 transition-colors flex items-center gap-2 border font-medium text-sm hover:bg-[var(--bg-hover)]"
+              style={{ borderColor: 'var(--border)', color: 'var(--text-primary)', background: 'var(--bg-card)' }}
+            >
+              <Square size={14} fill="currentColor" />
+              <span className="hidden sm:inline">Stop</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => send(input)}
+              disabled={!input.trim()}
+              className="bg-[var(--brand)] hover:bg-[var(--brand-hover)] disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg px-4 py-2 transition-colors flex items-center gap-2"
+            >
+              <Send size={18} />
+              <span className="hidden sm:inline text-sm font-medium">Send</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
