@@ -17,7 +17,23 @@ async function authFailure(res: Response): Promise<never> {
 
 export type LlmBilling = 'host' | 'user'
 
-export async function fetchConfig(): Promise<{ auth_mode: AuthMode; llm_billing?: LlmBilling }> {
+export interface AppConfig {
+  auth_mode: AuthMode
+  llm_billing?: LlmBilling
+  llm?: { provider: 'bedrock' | 'user'; model?: string; region?: string; bedrock_default?: string; anthropic_default?: string }
+  tool_count?: number
+}
+
+/** "global.anthropic.claude-haiku-5-5" -> "Claude Haiku 5.5" (falls back to the raw ID). */
+export function modelName(id?: string): string {
+  if (!id) return 'Claude'
+  const m = id.match(/claude-([a-z]+)-(\d+)(?:-(\d+))?/i)
+  if (!m) return id
+  const family = m[1][0].toUpperCase() + m[1].slice(1)
+  return `Claude ${family} ${m[2]}${m[3] && m[3].length <= 2 ? '.' + m[3] : ''}`
+}
+
+export async function fetchConfig(): Promise<AppConfig> {
   const res = await fetch(`${BASE}/config`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   return res.json()

@@ -153,8 +153,17 @@ async def _llm_auth_error(_: Request, exc: LlmAuthError):
 
 @app.get("/api/config")
 def config():
-    """Tells the UI what each user must supply: their own Qualys token and/or AI key."""
-    return {"auth_mode": auth_mode(), "llm_billing": billing_mode()}
+    """Tells the UI what each user must supply (their own Qualys token and/or AI key)
+    and what the app is actually running, for the About box. No secrets."""
+    from shared.tool_registry import TOOLS
+    from llm import DEFAULT_BEDROCK_MODEL, DEFAULT_ANTHROPIC_MODEL
+    if billing_mode() == "host":
+        llm_info = {"provider": "bedrock", "model": os.environ.get("BEDROCK_MODEL_ID", DEFAULT_BEDROCK_MODEL),
+                    "region": os.environ.get("AWS_REGION", "us-east-1")}
+    else:  # each user's own key; these are the defaults if they don't pick a model
+        llm_info = {"provider": "user", "bedrock_default": os.environ.get("BEDROCK_MODEL_ID", DEFAULT_BEDROCK_MODEL),
+                    "anthropic_default": os.environ.get("ANTHROPIC_MODEL_ID", DEFAULT_ANTHROPIC_MODEL)}
+    return {"auth_mode": auth_mode(), "llm_billing": billing_mode(), "llm": llm_info, "tool_count": len(TOOLS)}
 
 
 @app.post("/api/llm/check")

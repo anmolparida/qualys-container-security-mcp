@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Container, ImageIcon, Database, Network, Zap, Sun, Moon, ExternalLink, Info, X, KeyRound, LogOut, ShieldAlert, HelpCircle, LayoutGrid, ShieldCheck } from 'lucide-react'
 import ThreatIntel from './pages/ThreatIntel'
 import QualysSignIn from './components/QualysSignIn'
-import { fetchConfig, type AuthMode, type LlmBilling } from './lib/api'
+import { fetchConfig, modelName, type AppConfig, type AuthMode, type LlmBilling } from './lib/api'
 import { accountLabel, clearCredentials, clearLlm, currentCredentials, currentLlm, onAuthRequired, onCredentialsChange } from './lib/credentials'
 import { useDashboardStore } from './store/dashboardStore'
 import { useChatStore } from './store/chatStore'
@@ -47,6 +47,7 @@ export default function App() {
   // Qualys URL + API token and sees only their own data.
   const [authMode, setAuthMode] = useState<AuthMode | 'loading'>('loading')
   const [llmBilling, setLlmBilling] = useState<LlmBilling>('host')
+  const [appConfig, setAppConfig] = useState<AppConfig | null>(null)
   const [creds, setCreds] = useState(currentCredentials())
   const [llm, setLlmState] = useState(currentLlm())
   const [signIn, setSignIn] = useState<{ open: boolean; message?: string }>({ open: false })
@@ -57,7 +58,7 @@ export default function App() {
 
   useEffect(() => {
     fetchConfig()
-      .then(c => { setAuthMode(c.auth_mode); setLlmBilling(c.llm_billing ?? 'host') })
+      .then(c => { setAuthMode(c.auth_mode); setLlmBilling(c.llm_billing ?? 'host'); setAppConfig(c) })
       .catch(() => setAuthMode('service'))
   }, [])
 
@@ -71,6 +72,16 @@ export default function App() {
     resetChat()
     setSessionKey(k => k + 1)
   }), [resetDashboard, resetChat])
+
+  // What actually answers questions, from the server config (not hardcoded).
+  const llmDescription = () => {
+    const c = appConfig?.llm
+    if (!c) return 'Claude'
+    if (c.provider === 'bedrock') return `${modelName(c.model)} via Amazon Bedrock (${c.region})`
+    if (llm?.provider === 'anthropic') return `${modelName(llm.model || c.anthropic_default)} via your Anthropic API key`
+    if (llm?.provider === 'bedrock') return `${modelName(llm.model || c.bedrock_default)} via your Amazon Bedrock key (${llm.region})`
+    return 'Claude, via each user’s own API key'
+  }
 
   const needQualys = authMode === 'user'
   const needLlm = llmBilling === 'user'
@@ -91,6 +102,9 @@ export default function App() {
           <a href="https://docs.qualys.com/en/cs/latest/" target="_blank" rel="noopener noreferrer" title="Help" className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-[var(--bg-secondary-alpha)]" style={{ color: 'var(--brand)' }}>
             <HelpCircle size={18} />
           </a>
+          <button onClick={() => setShowInfo(true)} title="About Sheldon" className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-[var(--bg-secondary-alpha)]" style={{ color: 'var(--brand)' }}>
+            <Info size={17} />
+          </button>
           <button onClick={toggle} title={dark ? 'Light mode' : 'Dark mode'} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-[var(--bg-secondary-alpha)]" style={{ color: 'var(--brand)' }}>
             {dark ? <Sun size={17} /> : <Moon size={17} />}
           </button>
@@ -197,58 +211,9 @@ export default function App() {
               <span className="w-2 h-2 rounded-full bg-green-500" />
               Live
             </div>
-            <button
-              onClick={() => setShowInfo(true)}
-              className="w-7 h-7 flex items-center justify-center rounded-full hover:bg-[var(--bg-secondary-alpha)] transition-all"
-              style={{ color: 'var(--text-muted)' }}
-              title="About Sheldon"
-            >
-              <Info size={16} />
-            </button>
+
           </div>
 
-          {showInfo && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }} onClick={() => setShowInfo(false)}>
-              <div className="relative w-full max-w-md mx-4 rounded-2xl p-6 shadow-2xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }} onClick={e => e.stopPropagation()}>
-                <button onClick={() => setShowInfo(false)} className="absolute top-4 right-4 w-7 h-7 flex items-center justify-center rounded-full hover:bg-[var(--bg-secondary-alpha)] transition-all" style={{ color: 'var(--text-muted)' }}>
-                  <X size={16} />
-                </button>
-                <div className="flex items-center gap-3 mb-5">
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[var(--brand)] to-[var(--brand-2)] flex items-center justify-center shadow-lg shadow-blue-900/10">
-                    <Zap size={18} className="text-white" fill="white" />
-                  </div>
-                  <div>
-                    <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>Sheldon</h2>
-                    <p className="text-sm font-semibold" style={{ color: 'var(--text-secondary)' }}>Intelligence Platform</p>
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Kubernetes &amp; Container Security</p>
-                  </div>
-                </div>
-                <div className="space-y-3 text-sm">
-                  {[
-                    { label: 'LLM', value: 'Claude Haiku 5.5 via Amazon Bedrock' },
-                    { label: 'Protocol', value: 'Model Context Protocol (MCP)' },
-                    { label: 'Backend', value: 'FastAPI + async Python' },
-                    { label: 'Frontend', value: 'React + Tailwind CSS' },
-                    { label: 'Data source', value: 'Qualys Container Security API' },
-                    { label: 'Tool registry', value: 'Shared MCP tool definitions (30+ tools)' },
-                    { label: 'Concurrency', value: 'asyncio.gather — parallel tool calls' },
-                    { label: 'Data privacy', value: 'All data stays in your AWS VPC' },
-                  ].map(({ label, value }) => (
-                    <div key={label} className="flex justify-between gap-4 py-2 border-b" style={{ borderColor: 'var(--border)' }}>
-                      <span className="font-medium flex-shrink-0" style={{ color: 'var(--text-muted)' }}>{label}</span>
-                      <span className="text-right" style={{ color: 'var(--text-secondary)' }}>{value}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-4 pt-3 border-t text-sm text-center" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                  <p>Developed by</p>
-                  <p className="font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>Anmol Parida</p>
-                  <p className="mt-0.5">Lead Subject Matter Expert</p>
-                  <p>Container Security &amp; TotalAI</p>
-                </div>
-              </div>
-            </div>
-          )}
         </header>
         <div className={`flex-1 overflow-y-auto ${tab === 'chat' ? '' : 'p-6'}`} key={sessionKey}>
           {ready && tab === 'containers' && <ContainerOverview />}
@@ -271,6 +236,48 @@ export default function App() {
         )}
       </main>
       </div>
+          {showInfo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }} onClick={() => setShowInfo(false)}>
+          <div className="relative w-full max-w-md mx-4 rounded-2xl p-6 shadow-2xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }} onClick={e => e.stopPropagation()}>
+            <button onClick={() => setShowInfo(false)} className="absolute top-4 right-4 w-7 h-7 flex items-center justify-center rounded-full hover:bg-[var(--bg-secondary-alpha)] transition-all" style={{ color: 'var(--text-muted)' }}>
+              <X size={16} />
+            </button>
+            <div className="flex items-center gap-3 mb-5">
+              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[var(--brand)] to-[var(--brand-2)] flex items-center justify-center shadow-lg shadow-blue-900/10">
+                <Zap size={18} className="text-white" fill="white" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>Sheldon</h2>
+                <p className="text-sm font-semibold" style={{ color: 'var(--text-secondary)' }}>Intelligence Platform</p>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Kubernetes &amp; Container Security</p>
+              </div>
+            </div>
+            <div className="space-y-3 text-sm">
+              {[
+                { label: 'LLM', value: llmDescription() },
+                { label: 'Protocol', value: 'Model Context Protocol (MCP)' },
+                { label: 'Backend', value: 'FastAPI + async Python' },
+                { label: 'Frontend', value: 'React + Tailwind CSS' },
+                { label: 'Data source', value: 'Qualys Container Security API' },
+                { label: 'Tool registry', value: appConfig?.tool_count ? `${appConfig.tool_count} Qualys tools, shared with the MCP server` : 'Shared with the MCP server' },
+                { label: 'Concurrency', value: 'asyncio.gather — parallel tool calls' },
+                { label: 'Data privacy', value: appConfig?.llm?.provider === 'bedrock' ? 'AI runs in your AWS account (Amazon Bedrock)' : 'AI runs on each user’s own key' },
+              ].map(({ label, value }) => (
+                <div key={label} className="flex justify-between gap-4 py-2 border-b" style={{ borderColor: 'var(--border)' }}>
+                  <span className="font-medium flex-shrink-0" style={{ color: 'var(--text-muted)' }}>{label}</span>
+                  <span className="text-right" style={{ color: 'var(--text-secondary)' }}>{value}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 pt-3 border-t text-sm text-center" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+              <p>Developed by</p>
+              <p className="font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>Anmol Parida</p>
+              <p className="mt-0.5">Lead Subject Matter Expert</p>
+              <p>Container Security &amp; TotalAI</p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
