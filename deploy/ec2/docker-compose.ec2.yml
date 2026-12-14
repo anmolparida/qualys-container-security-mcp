@@ -1,11 +1,14 @@
-# EC2 add-on to the root docker-compose.yml: puts Caddy (HTTPS) in front and
-# stops exposing the app ports directly. Used by deploy/ec2/setup.sh:
-#   docker compose -f docker-compose.yml -f deploy/ec2/docker-compose.ec2.yml up -d --build
+# EC2 add-on to the root docker-compose.yml: Caddy (HTTPS + team password) in front,
+# app ports not exposed directly. Used by deploy/ec2/setup.sh and deploy/ec2/sheldon.sh.
+#
+# The MCP server is in the "mcp" profile: it only runs when .env has
+# COMPOSE_PROFILES=mcp (set by `sheldon.sh mcp on`).
 services:
   web:
     ports: !reset []
     restart: always
   mcp:
+    profiles: ["mcp"]
     ports: !reset []
     restart: always
   caddy:
@@ -19,9 +22,10 @@ services:
       TLS_DIRECTIVE: ${TLS_DIRECTIVE:-tls internal}
     volumes:
       - ./deploy/ec2/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/ec2/site.d:/etc/caddy/site.d:ro
       - caddy_data:/data
       - caddy_config:/config
-    depends_on: [web, mcp]
+    depends_on: [web]
 
 volumes:
   caddy_data:

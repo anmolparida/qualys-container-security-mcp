@@ -14,3 +14,6 @@ frontend.log
 # Deployment
 deploy/aws/params.env
 deploy/aws/.last-image-tag
+
+# EC2: generated Caddy snippets (team password hash, MCP route)
+deploy/ec2/site.d/

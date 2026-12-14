@@ -1,24 +1,22 @@
 # HTTPS in front of the app on a single EC2 instance.
 #   SITE_ADDRESS  your DNS name (real certificate from Let's Encrypt)
-#                 or the instance IP / :443 (self-signed certificate, browser warning)
+#                 or https://<instance IP> (self-signed certificate, browser warning)
 #   TLS_DIRECTIVE "tls internal" for self-signed, empty for Let's Encrypt
+#
+# Optional pieces live in /etc/caddy/site.d/ and are written by setup.sh / sheldon.sh:
+#   auth.caddy  shared team username + password for the web app (basic auth)
+#   mcp.caddy   route for the MCP server at /mcp (only when MCP is switched on)
 {$SITE_ADDRESS} {
 	{$TLS_DIRECTIVE}
 
 	encode gzip
 
-	# MCP server (per-user Qualys URL + token in headers)
-	handle /mcp* {
-		reverse_proxy mcp:8080 {
-			flush_interval -1
-		}
-	}
-	handle /healthz {
-		reverse_proxy mcp:8080
-	}
+	# MCP server - empty file until you switch MCP on
+	import /etc/caddy/site.d/mcp.caddy
 
 	# Web app (UI + API); flush so chat answers stream
 	handle {
+		import /etc/caddy/site.d/auth.caddy
 		reverse_proxy web:8000 {
 			flush_interval -1
 		}

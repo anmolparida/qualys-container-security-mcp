@@ -1,99 +1,136 @@
-# Quick team hosting on one EC2 instance
+# Host Sheldon for your team on one EC2 instance
 
-The fastest way to let teammates use Sheldon for a while: one EC2 instance running
-Docker, with Caddy in front for HTTPS. For a production setup use the ECS stack in
-[DEPLOYMENT.md](../../DEPLOYMENT.md).
+Teammates open a link, enter a **shared team password**, and use Sheldon.
+The app uses **your Qualys account** and **your AWS Bedrock** — nobody else needs
+Qualys or AWS credentials. The MCP server stays **off** until you switch it on.
 
-## How credentials work (nothing secret is shared)
+```
+teammate ──HTTPS + team password──▶ Caddy ──▶ Sheldon web app ──▶ Qualys (your account)
+                                                     └──────────▶ Bedrock (instance IAM role)
+```
 
-| What | Where it comes from | You share |
+| What | Where it lives |
+|---|---|
+| Your Qualys credentials | Only on the instance, in `.env` (root-only, never in git) |
+| AWS / Bedrock access | The instance's IAM role — no AWS keys anywhere |
+| Team password | Stored as a bcrypt hash in `deploy/ec2/site.d/auth.caddy` (git-ignored) |
+
+> Everyone with the team password sees **your** Qualys data and spends **your** Bedrock
+> budget. Use a read-only Qualys account if you can, and share the password privately.
+
+---
+
+## 1. IAM role for the instance: `anparida-kcs-mcp`
+
+The instance needs exactly three things, and nothing else (no S3, no EC2, no admin):
+
+| Permission | Why | File |
 |---|---|---|
-| Qualys access | Each teammate signs in with **their own** Qualys URL + API token in the browser | Nothing |
-| AWS / Bedrock | The instance's **IAM role** — no AWS keys on the box | Nothing |
-| AI tokens | `LLM_BILLING=host`: your Bedrock (via the role) pays. `LLM_BILLING=user`: each teammate enters their own Anthropic or Bedrock API key | Nothing |
+| **Trust policy:** `ec2.amazonaws.com` may assume the role | Lets the instance use the role | [`trust-policy.json`](trust-policy.json) |
+| **`AmazonSSMManagedInstanceCore`** (AWS managed) | Connect with Session Manager: no SSH keys, no port 22 | — |
+| **Inline policy `bedrock-claude`:** `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream` on Anthropic models and inference profiles | Sheldon's answers (Claude on Bedrock) | [`instance-role-policy.json`](instance-role-policy.json) |
+| …same inline policy: `aws-marketplace:ViewSubscriptions`, `Subscribe`, `Unsubscribe` | Bedrock subscribes the account to a model on its **first** use; not needed afterwards (you can remove it once Sheldon has answered once) | [`instance-role-policy.json`](instance-role-policy.json) |
 
-Teammates only need **the URL**.
+The Qualys credentials are **not** an AWS permission; they stay in `.env` on the instance.
 
-## Steps (about 15 minutes)
+**Create it with the CLI** (from your laptop, AWS CLI logged in to the account):
 
-### 1. Create the IAM role (skip if `LLM_BILLING=user`)
+```bash
+bash deploy/ec2/create-role.sh
+```
 
-IAM console → Roles → **Create role** → AWS service → **EC2**:
+This creates the role, its instance profile (same name), attaches
+`AmazonSSMManagedInstanceCore`, and adds the `bedrock-claude` inline policy. Safe to re-run.
 
-- Attach `AmazonSSMManagedInstanceCore` (lets you open a shell without SSH keys).
-- Add an inline policy from [`instance-role-policy.json`](instance-role-policy.json)
-  (lets the app call Claude on Bedrock).
-- Name it `sheldon-ec2`.
+**Or in the console:** IAM → Roles → **Create role** → *AWS service* → **EC2** → attach
+`AmazonSSMManagedInstanceCore` → name it `anparida-kcs-mcp` → create. Then open the role →
+*Add permissions* → *Create inline policy* → JSON → paste `instance-role-policy.json` →
+name it `bedrock-claude`.
 
-In the Bedrock console (same region), enable **model access** for Claude Haiku 5.5.
+Claude Haiku 5.5 is enabled automatically the first time it's called (no "Model access"
+request). If your account has never used an older Anthropic model on Bedrock and you
+switch `BEDROCK_MODEL_ID` to one, submit Anthropic's one-time use-case form in the
+Bedrock console first.
 
-### 2. Launch the instance
-
-EC2 console → **Launch instance**:
+## 2. Launch the instance
 
 | Setting | Value |
 |---|---|
 | AMI | Amazon Linux 2023 |
-| Type | `t3.medium` (2 vCPU / 4 GB — the image build needs the memory) |
+| Type | `t3.medium` (the image build needs 4 GB RAM) |
 | Storage | 20 GB gp3 |
-| IAM instance profile | `sheldon-ec2` |
-| Security group inbound | TCP 443 (and 80) from **your team's IP range or VPN only** — not `0.0.0.0/0` |
-| Key pair | Optional (you can use Session Manager instead) |
+| IAM instance profile | `anparida-kcs-mcp` |
+| Security group inbound | TCP **443** and **80** from your **office / VPN range only** |
 
-### 3. Get the code onto it and run setup
+## 3. Install
 
-Connect: EC2 console → instance → **Connect** → *Session Manager*. Then:
+EC2 console → your instance → **Connect** → *Session Manager*:
 
 ```bash
 sudo dnf install -y git
 git clone https://github.com/anmolparida/qualys-container-security-mcp.git
 cd qualys-container-security-mcp
-git checkout aws-deploy-per-user-auth          # or main once merged
-
-sudo LLM_BILLING=host bash deploy/ec2/setup.sh
+sudo bash deploy/ec2/setup.sh
 ```
 
-Options for `setup.sh`:
+`setup.sh` installs Docker and asks two things:
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `DOMAIN` | unset | A DNS name pointing at the instance → trusted HTTPS certificate (port 80 must be reachable for Let's Encrypt). Unset → self-signed certificate on the IP |
-| `LLM_BILLING` | `host` | `host` = you pay via the role; `user` = each teammate brings their own AI key |
-| `QUALYS_AUTH_MODE` | `user` | Keep `user` so everyone sees only their own Qualys data |
-| `AWS_REGION` | instance region | Bedrock region |
-| `BEDROCK_MODEL_ID` | `global.anthropic.claude-haiku-5-5` | Claude model |
+1. **Qualys account** — gateway URL (e.g. `https://gateway.qg2.apps.qualys.com`) and a
+   **username + password** (recommended: the app renews its token itself). An API token
+   also works, but the app stops working when it expires.
+2. **Team password** — a username (default `team`) and a password of 12+ characters.
 
-The script prints the URL when it finishes.
+It then builds and starts everything (about 5 minutes) and prints the URL.
 
-### 4. Send teammates the link
+Optional, before the command: `DOMAIN=sheldon.yourco.com` for a trusted certificate
+(point DNS at the instance first). Without it the certificate is self-signed and
+teammates click *Advanced → Proceed* once.
 
-Share `https://<instance-ip>` (or your `DOMAIN`). Each person:
+## 4. Share it
 
-1. Opens the link (with a self-signed certificate: *Advanced → Proceed*).
-2. Picks their Qualys platform and pastes **their own** Qualys API token.
-3. If `LLM_BILLING=user`: also adds their Anthropic or Bedrock API key.
+Send teammates the URL, and the team username + password **privately** (DM, not a
+channel). They open the link, enter the password, and go to **Ask Sheldon**.
 
-MCP users point Cursor / Claude Code at `https://<host>/mcp` with their own
-`X-Qualys-Url` + `X-Qualys-Token` headers. MCP clients reject self-signed
-certificates, so use a `DOMAIN` if your team will use MCP.
+---
 
-## Day-to-day
+## Day-to-day: `sheldon.sh`
 
 ```bash
-cd qualys-container-security-mcp
-C="docker compose -f docker-compose.yml -f deploy/ec2/docker-compose.ec2.yml"
-$C logs -f web                       # logs
-git pull && $C up -d --build         # update to latest code
-$C down                              # stop
+cd ~/qualys-container-security-mcp       # or wherever you cloned it
+sudo deploy/ec2/sheldon.sh status         # what's running, URL, settings
+sudo deploy/ec2/sheldon.sh logs           # follow the app's logs (Ctrl+C to stop)
+sudo deploy/ec2/sheldon.sh update         # pull the latest code and redeploy
+sudo deploy/ec2/sheldon.sh password       # change the team password (do this if it leaks)
+sudo deploy/ec2/sheldon.sh qualys         # change the Qualys account
+sudo deploy/ec2/sheldon.sh stop | start | restart
 ```
 
-## Keep it safe and cheap while it's temporary
+## Later: expose the MCP server
 
-- **Restrict the security group** to your office/VPN range. The web app has no login of
-  its own; without a valid Qualys token people see nothing, but with
-  `LLM_BILLING=host` anyone who can reach it can use your Bedrock for doc questions.
-- **Set an AWS Budget alert** on Bedrock spend if `LLM_BILLING=host`.
-- **Stop the instance** when the trial is over (EC2 → *Instance state → Stop*), and
-  terminate it plus the role when you're done.
-- Tokens are never stored on the server; each browser keeps its own (cleared on
-  sign-out or when the tab closes).
+Once it's approved:
+
+```bash
+sudo deploy/ec2/sheldon.sh mcp on    # MCP at https://<host>/mcp
+sudo deploy/ec2/sheldon.sh mcp off   # hide it again
+```
+
+MCP callers **don't** use your Qualys account or the team password: each sends their
+own `X-Qualys-Url` + `X-Qualys-Token` headers (see [DEPLOYMENT.md](../../DEPLOYMENT.md#connecting-an-mcp-client-to-the-hosted-server)).
+MCP clients reject self-signed certificates, so set up a `DOMAIN` first.
+
+## Keep it safe and cheap
+
+- **Security group:** office/VPN range only — never `0.0.0.0/0`.
+- **Budget alert:** AWS Billing → Budgets → alert on Amazon Bedrock spend.
+- **Rotate** the team password when people leave the trial: `sheldon.sh password`.
+- **When the trial ends:** `sheldon.sh stop`, then stop or terminate the instance and
+  delete the `anparida-kcs-mcp` role.
+
+## Other modes
+
+Set these before `setup.sh` (or edit `.env` and `sheldon.sh restart`):
+
+| Variable | Default here | Alternative |
+|---|---|---|
+| `QUALYS_AUTH_MODE` | `service` — everyone uses your Qualys account | `user` — each person signs in with their own Qualys URL + token |
+| `LLM_BILLING` | `host` — your Bedrock pays | `user` — each person enters their own Anthropic/Bedrock API key |
