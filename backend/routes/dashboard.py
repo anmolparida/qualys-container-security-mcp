@@ -274,6 +274,29 @@ def _store(key: tuple, value):
     return value
 
 
+
+# Verified against qg2: GET /vulnerability?filter=threatIntel.cisaKnownExploitedVulns works
+# (bare boolean token, no ":true"). Some accounts reject pageSize/sort on this endpoint with
+# 400 "Invalid Input Request", so if a call with pageSize is refused we retry without it once
+# and remember that for the rest of the process.
+_VULN_PAGESIZE_OK = True
+
+
+async def _vuln_get(params: dict, getter=None):
+    global _VULN_PAGESIZE_OK
+    getter = getter or _get_with_retry
+    if not _VULN_PAGESIZE_OK:
+        params = {k: v for k, v in params.items() if k not in ("pageSize", "sort")}
+    try:
+        return await getter("/vulnerability", params)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 400 or "pageSize" not in params:
+            raise
+        logger.info("/vulnerability refused pageSize; retrying without it")
+        data = await getter("/vulnerability", {k: v for k, v in params.items() if k not in ("pageSize", "sort")})
+        _VULN_PAGESIZE_OK = False
+        return data
+
 def _total(data, page_size: int):
     """(count, capped) from a Qualys list response."""
     if isinstance(data, dict):
@@ -341,7 +364,7 @@ async def threat_intel_overview():
         delay = 1.0
         for attempt in range(_TI_RETRIES + 1):
             try:
-                return await get_async("/vulnerability", {"filter": f"threatIntel.{key}:true", "pageSize": size})
+                return await _vuln_get({"filter": f"threatIntel.{key}", "pageSize": size}, get_async)
             except httpx.HTTPStatusError as e:
                 code = e.response.status_code
                 if code in (429, 500, 502, 503, 504) and attempt < _TI_RETRIES:
@@ -402,7 +425,7 @@ async def threat_intel_detail(key: str, severity_min: int = 0, page_size: int = 
     if cached is not None:
         return cached
 
-    base = f"threatIntel.{key}:true"
+    base = f"threatIntel.{key}"
     rows: list = []
     if 1 <= severity_min <= 5:
         # Qualys rejects grouped OR filters like "a and (severity:4 or severity:5)" with HTTP 400,
@@ -411,7 +434,7 @@ async def threat_intel_detail(key: str, severity_min: int = 0, page_size: int = 
         count, capped = 0, False
         try:
             for n in range(5, int(severity_min) - 1, -1):
-                d = await _get_with_retry("/vulnerability", {"filter": f"{base} and severity:{n}", "pageSize": page_size})
+                d = await _vuln_get({"filter": f"{base} and severity:{n}", "pageSize": page_size})
                 part = d.get("data", d.get("list", [])) if isinstance(d, dict) else (d or [])
                 c, cap = _total(d, page_size)
                 count += c
@@ -422,13 +445,13 @@ async def threat_intel_detail(key: str, severity_min: int = 0, page_size: int = 
                 raise
             # Fallback: this account's API won't combine filters; filter the category list here.
             logger.info(f"threat-intel {key}: combined filter rejected, filtering locally")
-            d = await _get_with_retry("/vulnerability", {"filter": base, "pageSize": 100})
+            d = await _vuln_get({"filter": base, "pageSize": 100})
             part = d.get("data", d.get("list", [])) if isinstance(d, dict) else (d or [])
             rows = [v for v in part if isinstance(v, dict) and _sev(v.get("severity")) >= severity_min]
             count, capped = len(rows), _total(d, 100)[1]
     else:
         flt = base
-        data = await _get_with_retry("/vulnerability", {"filter": flt, "pageSize": page_size})
+        data = await _vuln_get({"filter": flt, "pageSize": page_size})
         rows = data.get("data", data.get("list", [])) if isinstance(data, dict) else (data or [])
         count, capped = _total(data, page_size)
     items = sorted((_vuln_row(v) for v in rows if isinstance(v, dict)), key=lambda r: -r["severity"])[:page_size]

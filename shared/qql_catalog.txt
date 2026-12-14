@@ -34,22 +34,22 @@ software.name | text | Affected software name
 software.version | text | Affected software version
 software.fixVersion | text | Software fix version
 vulnerabilities.patchAvailable | true, false | Patch available
-threatIntel.cisaKnownExploitedVulns | true, false | In the CISA Known Exploited Vulnerabilities (KEV) catalog
-threatIntel.activeAttacks | true, false | Actively attacked
-threatIntel.publicExploit | true, false | Public exploit exists
-threatIntel.easyExploit | true, false | Easy to exploit
-threatIntel.remoteCodeExecution | true, false | Enables remote code execution
-threatIntel.unauthenticatedExploitation | true, false | Exploitable without authentication
-threatIntel.privilegeEscalation | true, false | Privilege escalation
-threatIntel.ransomware | true, false | Associated with ransomware
-threatIntel.malware | true, false | Associated with malware
-threatIntel.wormable | true, false | Wormable
-threatIntel.noPatch | true, false | No patch available
-threatIntel.denialOfService | true, false | Denial of service
-threatIntel.highDataLoss | true, false | High data loss
-threatIntel.highLateralMovement | true, false | High lateral movement
-threatIntel.predictedHighRisk | true, false | Predicted high risk
-threatIntel.solorigateSunburst | true, false | Solorigate / Sunburst
+threatIntel.cisaKnownExploitedVulns | flag: write the bare token (no :true) | In the CISA Known Exploited Vulnerabilities (KEV) catalog
+threatIntel.activeAttacks | flag: write the bare token (no :true) | Actively attacked
+threatIntel.publicExploit | flag: write the bare token (no :true) | Public exploit exists
+threatIntel.easyExploit | flag: write the bare token (no :true) | Easy to exploit
+threatIntel.remoteCodeExecution | flag: write the bare token (no :true) | Enables remote code execution
+threatIntel.unauthenticatedExploitation | flag: write the bare token (no :true) | Exploitable without authentication
+threatIntel.privilegeEscalation | flag: write the bare token (no :true) | Privilege escalation
+threatIntel.ransomware | flag: write the bare token (no :true) | Associated with ransomware
+threatIntel.malware | flag: write the bare token (no :true) | Associated with malware
+threatIntel.wormable | flag: write the bare token (no :true) | Wormable
+threatIntel.noPatch | flag: write the bare token (no :true) | No patch available
+threatIntel.denialOfService | flag: write the bare token (no :true) | Denial of service
+threatIntel.highDataLoss | flag: write the bare token (no :true) | High data loss
+threatIntel.highLateralMovement | flag: write the bare token (no :true) | High lateral movement
+threatIntel.predictedHighRisk | flag: write the bare token (no :true) | Predicted high risk
+threatIntel.solorigateSunburst | flag: write the bare token (no :true) | Solorigate / Sunburst
 vendorData.rhsa.id | text in double quotes, e.g. "RHSA-2011:1088" | Red Hat advisory ID
 vendorData.rhsa.severity | low, moderate, important, critical | Red Hat advisory severity
 vendorData.rhsa.cve.severity | low, moderate, important, critical | Red Hat CVE severity

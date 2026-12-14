@@ -102,7 +102,7 @@ export default function ThreatIntel({ onAsk }: Props) {
                 const pct = c.count ? Math.max(2, (c.count / groupMax) * 100) : 0
                 return (
                   <button key={c.key} onClick={() => setSelected(c.key)}
-                    title={c.error ? `Couldn't load from Qualys (${c.error}). Use Retry above.` : `${c.description}\nthreatIntel.${c.key}:true`}
+                    title={c.error ? `Couldn't load from Qualys (${c.error}). Use Retry above.` : `${c.description}\nthreatIntel.${c.key}`}
                     aria-current={active ? 'true' : undefined}
                     className={`relative w-full text-left px-3 py-1.5 transition-colors ${active ? "" : "hover:bg-[var(--bg-hover)]"} ${c.count === 0 && !active ? 'opacity-50' : ''}`}
                     style={active ? { background: `${g.bar}1a` } : undefined}>
@@ -137,7 +137,7 @@ export default function ThreatIntel({ onAsk }: Props) {
                 {detail && <span className="font-normal" style={{ color: 'var(--text-muted)' }}> · {detail.total.toLocaleString()}{detail.capped ? '+' : ''} vulnerabilities</span>}
               </h3>
               <p className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
-                {current?.description} · <code>{detail?.filter ?? `threatIntel.${selected}:true`}</code>
+                {current?.description} · <code>{detail?.filter ?? `threatIntel.${selected}`}</code>
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -147,7 +147,7 @@ export default function ThreatIntel({ onAsk }: Props) {
               </label>
               {onAsk && current && (
                 <button
-                  onClick={() => onAsk(`Which images and containers are affected by ${current.label} vulnerabilities (threatIntel.${current.key}:true)? Prioritise what to fix first.`)}
+                  onClick={() => onAsk(`Which images and containers are affected by ${current.label} vulnerabilities (threatIntel.${current.key})? Prioritise what to fix first.`)}
                   className="flex items-center gap-1.5 text-xs font-semibold rounded-md px-3 py-1.5 bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-white"
                 >
                   <MessageSquare size={13} /> Ask Sheldon
