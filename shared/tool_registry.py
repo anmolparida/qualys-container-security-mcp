@@ -26,6 +26,16 @@ def _path(path: str, fixed_params: dict[str, Any] | None = None, transform: Call
     return build
 
 
+_SEVERITY_NUM = {"CRITICAL": 5, "HIGH": 4, "MEDIUM": 3, "LOW": 2}
+
+
+def _severity_filter(inputs: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+    """CRITICAL/HIGH/... -> QQL `vulnerabilities.severity:<1-5>` (the API has no `severity` param)."""
+    params = {k: v for k, v in params.items() if k != "severity"}
+    sev = _SEVERITY_NUM.get(str(inputs.get("severity", "CRITICAL")).upper(), 5)
+    return {**params, "filter": f"vulnerabilities.severity:{sev}"}
+
+
 def _path_post(path: str) -> RouteBuilder:
     """Route builder for POST tools — passes all inputs as the request body."""
     def build(inputs: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -127,7 +137,7 @@ TOOLS: list[ToolDef] = [
         "parameters": {
             "image_sha": {"type": "string"},
             "filter": {"type": "string", "default": ""},
-            "vuln_type": {"type": "string", "default": "ALL"},
+            "vuln_type": {"type": "string", "default": "ALL", "enum": ["ALL", "DETAILS", "SUMMARY"]},
         },
         "route": _path_with_sha("/images/{image_sha}/vuln"),
     },
@@ -181,15 +191,15 @@ TOOLS: list[ToolDef] = [
     },
     {
         "name": "find_images_with_secrets",
-        "description": "Find all images that have secrets detected. Uses filter 'detection.type:secret' per Qualys CS search token docs.",
+        "description": "Find all images that have secrets detected (filter container.image.hasSecrets:true).",
         "parameters": {"page_size": {"type": "integer", "default": 100, "description": "Records per call (default 100, up to 200). Prefer one large page; check `has_more`/`total` in the result before asking for more."}},
         "route": _path("/images", {"filter": "container.image.hasSecrets:true", "sort": "created:desc"}),
     },
     {
         "name": "find_images_with_malware",
-        "description": "Find all images that have malware detected. Uses filter 'detection.type:malware' per Qualys CS search token docs.",
+        "description": "Find all images that have malware detected (filter image.malware.count>0).",
         "parameters": {"page_size": {"type": "integer", "default": 100, "description": "Records per call (default 100, up to 200). Prefer one large page; check `has_more`/`total` in the result before asking for more."}},
-        "route": _path("/images", {"filter": "malware.imageMalwareCount:>0", "sort": "created:desc"}),
+        "route": _path("/images", {"filter": "image.malware.count>0", "sort": "created:desc"}),
     },
     {
         "name": "find_images_by_vuln_severity",
@@ -201,7 +211,7 @@ TOOLS: list[ToolDef] = [
         "route": _path(
             "/images",
             fixed_params={"sort": "created:desc"},
-            transform=lambda inputs, params: {**params, "filter": f"vulnerability.severity:{inputs.get('severity', 'CRITICAL')}"},
+            transform=_severity_filter,
         ),
     },
     {
@@ -214,7 +224,7 @@ TOOLS: list[ToolDef] = [
         "route": _path(
             "/containers",
             fixed_params={"sort": "created:desc"},
-            transform=lambda inputs, params: {**params, "filter": f"vulnerability.severity:{inputs.get('severity', 'CRITICAL')}"},
+            transform=_severity_filter,
         ),
     },
 
@@ -485,6 +495,7 @@ def build_anthropic_tools() -> list[dict[str, Any]]:
 
 # Registry parameters use snake_case; the Qualys CS API expects camelCase.
 API_PARAM_NAMES = {
+    "vuln_type": "type",            # /images|containers/{sha}/vuln: ALL | SUMMARY | DETAILS
     "page_number": "pageNumber",
     "page_size": "pageSize",
     "pagination_query": "paginationQuery",
