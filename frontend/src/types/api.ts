@@ -85,6 +85,9 @@ export interface ThreatIntelCategory {
 export interface ThreatIntelOverview {
   categories: ThreatIntelCategory[]
   cached_for_seconds?: number
+  /** 'images' when this account's Qualys API refuses /vulnerability: counts are affected images */
+  source?: 'vulnerability' | 'images'
+  unit?: 'vulnerabilities' | 'images'
 }
 
 export interface ThreatIntelVuln {
@@ -96,6 +99,7 @@ export interface ThreatIntelVuln {
   first_found: string | null
   images: number | null
   containers: number | null
+  image_names?: string[]
 }
 
 export interface ThreatIntelDetail {
@@ -105,6 +109,9 @@ export interface ThreatIntelDetail {
   total: number
   capped: boolean
   items: ThreatIntelVuln[]
+  source?: 'vulnerability' | 'images'
+  affected_images?: number
+  sampled_images?: number
 }
 
 export type DashboardEndpoint =

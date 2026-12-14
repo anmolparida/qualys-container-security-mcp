@@ -57,13 +57,17 @@ export default function ThreatIntel({ onAsk }: Props) {
 
   const current = byKey[selected]
   const failed = data.categories.filter(c => c.error).length
+  const byImages = data.source === 'images'
+  const imgMode = detail?.source === 'images'
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
       {/* Title row */}
       <div className="flex items-center justify-between gap-4 flex-shrink-0">
         <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-          Vulnerabilities by Qualys real-time threat indicator. Pick a category to see its vulnerabilities.
+          {byImages
+            ? 'Affected images by Qualys real-time threat indicator. Pick a category to see its vulnerabilities.'
+            : 'Vulnerabilities by Qualys real-time threat indicator. Pick a category to see its vulnerabilities.'}
 
         </p>
         <button onClick={refresh} className="flex items-center gap-2 text-sm text-[var(--text-muted)] hover:text-[var(--brand)] transition-colors flex-shrink-0">
@@ -134,7 +138,9 @@ export default function ThreatIntel({ onAsk }: Props) {
             <div className="min-w-0">
               <h3 className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                 {current?.label ?? selected}
-                {detail && <span className="font-normal" style={{ color: 'var(--text-muted)' }}> · {detail.total.toLocaleString()}{detail.capped ? '+' : ''} vulnerabilities</span>}
+                {detail && <span className="font-normal" style={{ color: 'var(--text-muted)' }}> · {imgMode
+                  ? `${detail.total.toLocaleString()} vulnerabilities · ${(detail.affected_images ?? 0).toLocaleString()} images affected`
+                  : `${detail.total.toLocaleString()}${detail.capped ? '+' : ''} vulnerabilities`}</span>}
               </h3>
               <p className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
                 {current?.description} · <code>{detail?.filter ?? `threatIntel.${selected}`}</code>
@@ -175,7 +181,7 @@ export default function ThreatIntel({ onAsk }: Props) {
                     <th className="px-4 py-2 font-semibold">Title</th>
                     <th className="px-4 py-2 font-semibold">CVEs</th>
                     <th className="px-4 py-2 font-semibold text-right">Images</th>
-                    <th className="px-4 py-2 font-semibold text-right">Containers</th>
+                    {!imgMode && <th className="px-4 py-2 font-semibold text-right">Containers</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -196,8 +202,8 @@ export default function ThreatIntel({ onAsk }: Props) {
                         ))}
                         {v.cves.length > 2 && <span style={{ color: 'var(--text-muted)' }}>+{v.cves.length - 2}</span>}
                       </td>
-                      <td className="px-4 py-2 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>{v.images ?? '—'}</td>
-                      <td className="px-4 py-2 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>{v.containers ?? '—'}</td>
+                      <td className="px-4 py-2 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }} title={v.image_names?.join('\n')}>{v.images ?? '—'}</td>
+                      {!imgMode && <td className="px-4 py-2 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>{v.containers ?? '—'}</td>}
                     </tr>
                   ))}
                 </tbody>
@@ -206,7 +212,9 @@ export default function ThreatIntel({ onAsk }: Props) {
           </div>
           {detail && detail.items.length > 0 && (
             <p className="px-4 py-2 border-t text-[11px] flex-shrink-0" style={{ color: 'var(--text-muted)', borderColor: 'var(--border)' }}>
-              Top {detail.items.length} by severity · counts refresh every {Math.round((data.cached_for_seconds ?? 300) / 60)} min
+              {imgMode
+                ? `From the ${detail.sampled_images} most recent of ${(detail.affected_images ?? 0).toLocaleString()} affected images · Images = how many of those have it · `
+                : `Top ${detail.items.length} by severity · `}counts refresh every {Math.round((data.cached_for_seconds ?? 300) / 60)} min
             </p>
           )}
         </section>

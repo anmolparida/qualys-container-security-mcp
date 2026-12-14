@@ -345,6 +345,106 @@ def _vuln_row(v: dict) -> dict:
     }
 
 
+
+
+# --------------------------------------------------------------------------- #
+# Some accounts (seen on qg2) answer every /csapi/v1.3/vulnerability call with
+# 400 "Invalid Input Request", while /images and /containers accept
+# vulnerabilities.threatIntel.<flag>:true. When /vulnerability is refused we
+# switch that account to an image-based view: counts = affected images, and the
+# vulnerability list is built from the most recent affected images' scan results.
+# --------------------------------------------------------------------------- #
+_TI_SOURCE: dict[str, str] = {}   # cache scope -> "vulnerability" | "images"
+_TI_SAMPLE_IMAGES = 10            # images whose vulnerability lists we read per category
+_TI_IMAGE_CONCURRENCY = 3
+
+
+def _rows(data) -> list:
+    if isinstance(data, list):
+        return data
+    if not isinstance(data, dict):
+        return []
+    for k in ("data", "list", "details"):
+        v = data.get(k)
+        if isinstance(v, list):
+            return v
+        if isinstance(v, dict):
+            inner = v.get("list") or v.get("data")
+            return inner if isinstance(inner, list) else [v]
+    return []
+
+
+def _has_flag(v: dict, key: str) -> bool:
+    ti = v.get("threatIntel")
+    if isinstance(ti, dict):
+        return bool(ti.get(key))
+    if isinstance(ti, list):
+        return any(str(x).lower() == key.lower() for x in ti)
+    return False
+
+
+def _image_name(img: dict) -> str:
+    repo = (img.get("repo") or [{}])
+    r = repo[0] if isinstance(repo, list) and repo and isinstance(repo[0], dict) else {}
+    name = r.get("repository") or img.get("name") or (img.get("sha") or img.get("imageId") or "image")[:19]
+    return f"{name}:{r['tag']}" if r.get("tag") else name
+
+
+def _image_filter(key: str) -> str:
+    return f"vulnerabilities.threatIntel.{key}:true"
+
+
+async def _ti_source(scope: str) -> str:
+    """Use /vulnerability if this account accepts it, else fall back to /images (decided once per account)."""
+    if scope in _TI_SOURCE:
+        return _TI_SOURCE[scope]
+    try:
+        await _vuln_get({"filter": f"threatIntel.{THREAT_INTEL[0][0]}", "pageSize": 1})
+        src = "vulnerability"
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 400:
+            raise
+        logger.info("threat-intel: /vulnerability refused (400); using image-based view for this account")
+        src = "images"
+    _TI_SOURCE[scope] = src
+    return src
+
+
+async def _ti_detail_from_images(key: str, severity_min: int, page_size: int) -> dict:
+    flt = _image_filter(key)
+    imgs_resp = await _get_with_retry("/images", {"filter": flt, "pageSize": _TI_SAMPLE_IMAGES})
+    images = [i for i in _rows(imgs_resp) if isinstance(i, dict)]
+    affected, _ = _total(imgs_resp, _TI_SAMPLE_IMAGES)
+    sem = asyncio.Semaphore(_TI_IMAGE_CONCURRENCY)
+
+    async def vulns_of(img):
+        sha = img.get("sha") or img.get("imageId")
+        if not sha:
+            return img, []
+        async with sem:
+            try:
+                return img, _rows(await _get_with_retry(f"/images/{sha}/vuln", {}))
+            except httpx.HTTPError as e:
+                logger.warning(f"threat-intel {key}: /images/{sha[:12]}/vuln failed: {e}")
+                return img, []
+
+    by_qid: dict = {}
+    for img, vulns in await asyncio.gather(*(vulns_of(i) for i in images)):
+        for v in vulns:
+            if not isinstance(v, dict) or not _has_flag(v, key) or _sev(v.get("severity")) < severity_min:
+                continue
+            q = v.get("qid") or v.get("title")
+            if q not in by_qid:
+                row = _vuln_row(v)
+                row["images"], row["containers"], row["image_names"] = 0, None, []
+                by_qid[q] = row
+            by_qid[q]["images"] += 1
+            if len(by_qid[q]["image_names"]) < 5:
+                by_qid[q]["image_names"].append(_image_name(img))
+    items = sorted(by_qid.values(), key=lambda r: (-r["severity"], -r["images"]))
+    return {"filter": flt, "source": "images", "total": len(items), "capped": False,
+            "items": items[:page_size], "affected_images": affected, "sampled_images": len(images)}
+
 @router.get("/threat-intel")
 async def threat_intel_overview():
     """How many vulnerabilities fall into each threatIntel category (one small call each, cached 5 min)."""
@@ -352,6 +452,11 @@ async def threat_intel_overview():
     cached = _cached(("ti-overview", scope))
     if cached is not None:
         return cached
+
+    try:
+        source = await _ti_source(scope)
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=502, detail=f"Qualys returned HTTP {e.response.status_code}: {e.response.text[:200]}")
 
     sem = asyncio.Semaphore(_TI_CONCURRENCY)
     # Only the total is needed: ask for 1 record (Qualys returns the overall count).
@@ -364,6 +469,8 @@ async def threat_intel_overview():
         delay = 1.0
         for attempt in range(_TI_RETRIES + 1):
             try:
+                if source == "images":
+                    return await get_async("/images", {"filter": _image_filter(key), "pageSize": size})
                 return await _vuln_get({"filter": f"threatIntel.{key}", "pageSize": size}, get_async)
             except httpx.HTTPStatusError as e:
                 code = e.response.status_code
@@ -407,7 +514,8 @@ async def threat_intel_overview():
     auth_errors = [r for r in results if r["error"] and ("401" in r["error"] or "rejected" in r["error"].lower())]
     if auth_errors and len(auth_errors) == len(results):
         raise HTTPException(status_code=401, detail="Qualys rejected the credentials")
-    body = {"categories": list(results), "cached_for_seconds": _TI_TTL}
+    body = {"categories": list(results), "cached_for_seconds": _TI_TTL, "source": source,
+            "unit": "images" if source == "images" else "vulnerabilities"}
     if any(r["error"] for r in results):
         return body  # don't cache partial failures: Refresh retries them right away
     return _store(("ti-overview", scope), body)
@@ -424,6 +532,11 @@ async def threat_intel_detail(key: str, severity_min: int = 0, page_size: int = 
     cached = _cached(ck)
     if cached is not None:
         return cached
+
+    label = next(l for k, l, *_ in THREAT_INTEL if k == key)
+    if await _ti_source(scope) == "images":
+        body = await _ti_detail_from_images(key, severity_min if 1 <= severity_min <= 5 else 0, page_size)
+        return _store(ck, {"key": key, "label": label, **body})
 
     base = f"threatIntel.{key}"
     rows: list = []
@@ -455,5 +568,4 @@ async def threat_intel_detail(key: str, severity_min: int = 0, page_size: int = 
         rows = data.get("data", data.get("list", [])) if isinstance(data, dict) else (data or [])
         count, capped = _total(data, page_size)
     items = sorted((_vuln_row(v) for v in rows if isinstance(v, dict)), key=lambda r: -r["severity"])[:page_size]
-    label = next(l for k, l, *_ in THREAT_INTEL if k == key)
-    return _store(ck, {"key": key, "label": label, "filter": flt, "total": count, "capped": capped, "items": items})
+    return _store(ck, {"key": key, "label": label, "filter": flt, "source": "vulnerability", "total": count, "capped": capped, "items": items})

@@ -264,7 +264,6 @@ export default function Chat() {
             </div>
             <div className="flex flex-wrap justify-center gap-2 max-w-2xl mt-2">
               {[
-                'Show CISA KEV vulnerabilities in my images',
                 'Which running containers have critical vulnerabilities?',
                 'Which images have secrets or malware?',
                 'Are any containers running as root or privileged?',
